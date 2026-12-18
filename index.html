@@ -46,6 +46,7 @@ label{font-size:13px;color:var(--mu);display:block;margin:8px 0 2px}
   <div class="price" id="mine"></div>
   <div class="mu" id="detail"></div>
   <div class="wn" id="cmp"></div>
+  <div class="mu" id="note"></div>
   <textarea id="reply"></textarea>
   <button id="copy">复制回复</button>
   <a class="btn alt" id="map" target="_blank" rel="noopener">打开路线（我的位置 → From → To）</a>
@@ -75,7 +76,12 @@ label{font-size:13px;color:var(--mu);display:block;margin:8px 0 2px}
     <div><label>经度</label><input id="plng" inputmode="decimal"></div>
   </div>
   <button class="alt" id="add">保存地点</button>
-  <p class="mu">取坐标：在 Google Maps 长按地点，顶部会显示两个数字。</p>
+  <button class="alt" id="here">用我现在的位置存（先填上面简称）</button>
+  <label>或贴 Google Maps 网址（先填上面简称）</label>
+  <input id="plink" placeholder="https://www.google.com/maps/...">
+  <button class="alt" id="fromlink">从网址取坐标</button>
+  <div class="mu" id="pst"></div>
+  <p class="mu">没存过的地点，计算时会先自动查；查不到就用上面两个方法。也可以在 Maps 长按地点，复制顶部的两个数字。</p>
 </section>
 
 <script>
@@ -97,6 +103,41 @@ async function roadKm(a,b){
     return j.routes[0].distance/1000;
   }catch(e){return null}finally{clearTimeout(t)}
 }
+
+async function autoPlace(n){
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),5000);
+  try{
+    const u="https://nominatim.openstreetmap.org/search?format=json&limit=1&viewbox=103.55,1.60,103.72,1.50&q="+encodeURIComponent(n+" UTM Skudai");
+    const j=await (await fetch(u,{signal:c.signal})).json();
+    if(!j.length)return null;
+    const p=[parseFloat(j[0].lat),parseFloat(j[0].lon)];
+    if(isNaN(p[0])||hav(p,[1.5583,103.6386])>15)return null;
+    places[n]=p;save("rc2_places",places);renderPlaces();return p;
+  }catch(e){return null}finally{clearTimeout(t)}
+}
+function parseLL(s){
+  const m=s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/)||s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/)||s.match(/[?&](?:q|ll|query)=(-?\d+\.\d+)(?:,|%2C)(-?\d+\.\d+)/)||s.match(/^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/);
+  return m?[parseFloat(m[1]),parseFloat(m[2])]:null;
+}
+$("here").onclick=()=>{
+  const n=$("pn").value.trim();
+  if(!n){$("pst").textContent="先填简称";return}
+  if(!navigator.geolocation){$("pst").textContent="这个浏览器不支持定位";return}
+  $("pst").textContent="定位中…";
+  navigator.geolocation.getCurrentPosition(p=>{
+    places[n]=[+p.coords.latitude.toFixed(5),+p.coords.longitude.toFixed(5)];
+    save("rc2_places",places);renderPlaces();$("pn").value="";
+    $("pst").textContent="已存「"+n+"」："+places[n][0]+", "+places[n][1];
+  },()=>{$("pst").textContent="拿不到位置，请允许浏览器使用定位"},{enableHighAccuracy:true,timeout:15000});
+};
+$("fromlink").onclick=()=>{
+  const n=$("pn").value.trim();
+  if(!n){$("pst").textContent="先填简称";return}
+  const ll=parseLL($("plink").value);
+  if(!ll){$("pst").textContent="读不到坐标。短链接（maps.app.goo.gl）不行，请打开后复制浏览器里的完整网址";return}
+  places[n]=ll;save("rc2_places",places);renderPlaces();
+  $("pn").value=$("plink").value="";$("pst").textContent="已存「"+n+"」："+ll[0]+", "+ll[1];
+};
 
 function renderPlaces(){
   const box=$("places");box.innerHTML="";
@@ -134,18 +175,21 @@ $("go").onclick=async()=>{
   const from=((t.match(/From\s*:\s*(.+)/i)||[])[1]||"").trim(),to=((t.match(/To\s*:\s*(.+)/i)||[])[1]||"").trim();
   if(!from||!to){$("err").textContent="找不到 From / To，检查消息格式";return}
   const pm=t.match(/No\.?\s*(?:of\s*)?(?:ppl|people)\s*:\s*(\d+)/i),ppl=pm?parseInt(pm[1],10):1;
-  const a=find(from),b=find(to),mk=parseFloat($("mk").value);
+  let a=find(from),b=find(to);const mk=parseFloat($("mk").value),notes=[];
   let km,src;
   if(!isNaN(mk)&&mk>0){km=mk;src="手动距离"}
   else{
-    if(!a||!b){$("err").textContent="地点库没有「"+(!a?from:to)+"」。在下面加坐标，或在上面手动填距离 km";return}
     $("go").textContent="计算中…";
+    if(!a){a=await autoPlace(from);if(a)notes.push(from)}
+    if(!b){b=await autoPlace(to);if(b)notes.push(to)}
+    if(!a||!b){$("go").textContent="计算";$("err").textContent="找不到「"+(!a?from:to)+"」的坐标。到下面「地点」用现在位置或贴 Maps 网址存，或在上面手动填距离 km";return}
     const r=await roadKm(a,b);$("go").textContent="计算";
     if(r!==null){km=r;src="真实路线 (OSRM)"}else{km=hav(a,b)*F.curve;src="直线估算 ×"+F.curve+"（查不到真实路线）"}
   }
   const price=Math.max(F.min,Math.round(km*F.km))+Math.max(0,ppl-1)*F.extra;
   const final=Math.round(price);
   $("trip").textContent=from+" → "+to;
+  $("note").textContent=notes.length?"自动查到并存了："+notes.join("、")+"。请打开路线核对地点对不对，不对就到「地点」删除，改用现在位置存。":"";
   $("mine").textContent="RM"+final;
   $("detail").textContent=km.toFixed(1)+" km · "+src+" · "+ppl+" 人";
   const gp=parseFloat($("gp").value);
