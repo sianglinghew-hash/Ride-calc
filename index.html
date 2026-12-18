@@ -24,6 +24,7 @@ button.alt{background:transparent;color:var(--tx);border:1px solid var(--bd)}
 label{font-size:13px;color:var(--mu);display:block;margin:8px 0 2px}
 .pl{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--bd);padding:8px 0;font-size:14px;gap:8px}
 .pl button{width:auto;margin:0;padding:6px 10px;background:transparent;color:var(--mu);border:1px solid var(--bd)}
+[hidden]{display:none!important}
 summary{font-weight:600;padding:12px 14px;background:var(--sf);border:1px solid var(--bd);border-radius:10px;margin-bottom:14px;cursor:pointer}
 #reply{min-height:110px;margin-top:10px}
 </style>
@@ -44,8 +45,9 @@ summary{font-weight:600;padding:12px 14px;background:var(--sf);border:1px solid 
   <div class="mu" id="trip"></div>
   <div class="price" id="mine"></div>
   <div class="mu" id="detail"></div>
-  <div class="wn" id="cmp"></div>
   <div class="mu" id="note"></div>
+  <div id="finders"></div>
+  <button class="alt" id="clipbtn" hidden>我已复制坐标</button>
   <textarea id="reply"></textarea>
   <button id="copy">复制回复</button>
   <a class="btn alt" id="map" target="_blank" rel="noopener">打开路线（我的位置 → From → To）</a>
@@ -78,10 +80,6 @@ summary{font-weight:600;padding:12px 14px;background:var(--sf);border:1px solid 
   <input id="fcv" inputmode="decimal">
   <button class="alt" id="savef">保存价格设置</button>
 </section>
-<section>
-  <h2>可选</h2>
-  <label>Grab 价格 RM（对比用）</label><input id="gp" inputmode="decimal">
-</section>
 </details>
 
 <script>
@@ -90,6 +88,7 @@ const $=id=>document.getElementById(id);
 function load(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
 function save(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 let places=load("rc2_places",{}),F=Object.assign({},DEF_F,load("rc2_f",{}));
+let pending=[],lastClip="";
 const norm=s=>s.toLowerCase().replace(/\s+/g," ").trim();
 function find(n){n=norm(n);for(const k in places)if(norm(k)===n)return places[k];return null}
 function hav(a,b){const t=x=>x*Math.PI/180,dl=t(b[0]-a[0]),dn=t(b[1]-a[1]);
@@ -160,7 +159,7 @@ function mapLink(from,to,a,b){
 }
 
 $("go").onclick=async()=>{
-  const t=$("msg").value;$("err").textContent="";$("out").hidden=true;
+  const t=$("msg").value;$("err").textContent="";$("out").hidden=true;pending=[];$("finders").innerHTML="";$("clipbtn").hidden=true;
   const from=((t.match(/From\s*:\s*(.+)/i)||[])[1]||"").trim(),to=((t.match(/To\s*:\s*(.+)/i)||[])[1]||"").trim();
   if(!from||!to){$("err").textContent="找不到 From / To，检查消息格式";return}
   const pm=t.match(/No\.?\s*(?:of\s*)?(?:ppl|people)\s*:\s*(\d+)/i),ppl=pm?parseInt(pm[1],10):1;
@@ -171,10 +170,14 @@ $("go").onclick=async()=>{
     $("go").textContent="计算中…";
     if(!a){a=await autoPlace(from);if(a)notes.push(from)}
     if(!b){b=await autoPlace(to);if(b)notes.push(to)}
-    if(!a||!b){const miss=!a?from:to;$("go").textContent="计算";
+    if(!a||!b){$("go").textContent="计算";
+      pending=[!a?from:null,!b?to:null].filter(Boolean);
       $("trip").textContent=from+" → "+to;$("mine").textContent="RM?";
-      $("detail").textContent="找不到「"+miss+"」的位置。点下面第二个按钮看 Google 地图的距离，把 km 填进上面「距离」，再按计算。";
-      $("cmp").textContent="";$("note").textContent="";$("reply").value="";
+      $("detail").textContent="找不到「"+pending.join("」「")+"」的位置。用下面按钮在 Google 地图找到它，长按位置，点顶部的数字复制，再回到这里，会自动存好并重新计算。也可以直接在上面填距离 km。";
+      $("note").textContent="";$("reply").value="";
+      const f=$("finders");f.innerHTML="";
+      pending.forEach(n=>{const l=document.createElement("a");l.className="btn alt";l.target="_blank";l.rel="noopener";l.textContent="在 Google 地图找「"+n+"」";l.href="https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(n+" UTM Skudai");f.append(l)});
+      $("clipbtn").hidden=false;
       $("map").href=mapLink(from,to,a,b);$("map2").href=mapLink2(from,to,a,b);$("out").hidden=false;return}
     const r=await roadKm(a,b);$("go").textContent="计算";
     if(r!==null){km=r;src="真实路线 (OSRM)"}else{km=hav(a,b)*F.curve;src="直线估算 ×"+F.curve+"（查不到真实路线）"}
@@ -185,13 +188,24 @@ $("go").onclick=async()=>{
   $("note").textContent=notes.length?"自动查到并存了："+notes.join("、")+"。请打开路线核对地点对不对，不对就到「地点」删除，改用现在位置存。":"";
   $("mine").textContent="RM"+final;
   $("detail").textContent=km.toFixed(1)+" km · "+src+" · "+ppl+" 人";
-  const gp=parseFloat($("gp").value);
-  $("cmp").textContent=isNaN(gp)?"":(final>=gp?"不比 Grab（RM"+gp+"）便宜，建议降价":"比 Grab 便宜 RM"+(gp-final));
   $("reply").value="RM: "+final+"\n"+F.car+"\nKindly confirm with a yes or no~";
   $("map").href=mapLink(from,to,a,b);$("map2").href=mapLink2(from,to,a,b);
   $("out").hidden=false;
 };
 
+async function tryClip(manual){
+  if(!pending.length)return;
+  let t;
+  try{t=await navigator.clipboard.readText()}catch(e){if(manual)$("note").textContent="读不到剪贴板，请允许粘贴，或到设置用「保存地点」";return}
+  const ll=parseLL(t||"");
+  if(!ll||t===lastClip){if(manual)$("note").textContent="剪贴板里没有新的坐标。在地图长按位置，点顶部数字复制";return}
+  lastClip=t;const n=pending.shift();
+  places[n]=ll;save("rc2_places",places);renderPlaces();
+  if(pending.length){$("note").textContent="已存「"+n+"」。再去找「"+pending[0]+"」"}
+  else{$("go").click()}
+}
+$("clipbtn").onclick=()=>tryClip(true);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")tryClip(false)});
 $("copy").onclick=async()=>{
   const r=$("reply");let ok=false;
   try{await navigator.clipboard.writeText(r.value);ok=true}catch(e){}
