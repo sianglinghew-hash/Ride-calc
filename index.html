@@ -24,6 +24,7 @@ button.alt{background:transparent;color:var(--tx);border:1px solid var(--bd)}
 label{font-size:13px;color:var(--mu);display:block;margin:8px 0 2px}
 .pl{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--bd);padding:8px 0;font-size:14px;gap:8px}
 .pl button{width:auto;margin:0;padding:6px 10px;background:transparent;color:var(--mu);border:1px solid var(--bd)}
+summary{font-weight:600;padding:12px 14px;background:var(--sf);border:1px solid var(--bd);border-radius:10px;margin-bottom:14px;cursor:pointer}
 #reply{min-height:110px;margin-top:10px}
 </style>
 </head>
@@ -33,10 +34,8 @@ label{font-size:13px;color:var(--mu);display:block;margin:8px 0 2px}
 <section>
   <h2>贴上消息</h2>
   <textarea id="msg" placeholder="Looking for driver&#10;From: PE01&#10;To: tandas tasik ilmu&#10;No ppl : 3"></textarea>
-  <div class="row">
-    <div><label>距离 km（可选，手动填会覆盖）</label><input id="mk" inputmode="decimal"></div>
-    <div><label>Grab 价格 RM（可选，用来对比）</label><input id="gp" inputmode="decimal"></div>
-  </div>
+  <label>距离 km（可选。不填 = 自动算；填了 = 用 Google 地图的距离）</label>
+  <input id="mk" inputmode="decimal">
   <button id="go">计算</button>
   <div id="err" class="err"></div>
 </section>
@@ -50,10 +49,24 @@ label{font-size:13px;color:var(--mu);display:block;margin:8px 0 2px}
   <textarea id="reply"></textarea>
   <button id="copy">复制回复</button>
   <a class="btn alt" id="map" target="_blank" rel="noopener">打开路线（我的位置 → From → To）</a>
+  <a class="btn alt" id="map2" target="_blank" rel="noopener">看 From → To 距离（Google 地图）</a>
 </section>
 
+<details id="set">
+<summary>设置（平时不用打开）</summary>
 <section>
-  <h2>价格设置</h2>
+  <h2>新地点</h2>
+  <label>地点名字（和消息里写的一样）</label>
+  <input id="pn" placeholder="PE01">
+  <label>Google Maps 网址（不填 = 用我现在的位置）</label>
+  <input id="plink" placeholder="站在那个地点就不用填">
+  <button id="save">保存地点</button>
+  <div class="mu" id="pst"></div>
+  <h2 style="margin-top:16px">已存的地点</h2>
+  <div id="places"></div>
+</section>
+<section>
+  <h2>价格</h2>
   <div class="row">
     <div><label>最低价 RM</label><input id="fmin" inputmode="decimal"></div>
     <div><label>每 km RM</label><input id="fkm" inputmode="decimal"></div>
@@ -61,28 +74,15 @@ label{font-size:13px;color:var(--mu);display:block;margin:8px 0 2px}
   </div>
   <label>车辆资料（会放在回复里）</label>
   <textarea id="car" style="min-height:80px"></textarea>
-  <label>直线估算的弯曲系数（只在查不到真实路线时用）</label>
+  <label>直线估算的弯曲系数（查不到真实路线时才用）</label>
   <input id="fcv" inputmode="decimal">
-  <button class="alt" id="savef">保存设置</button>
+  <button class="alt" id="savef">保存价格设置</button>
 </section>
-
 <section>
-  <h2>地点（简称 → 坐标）</h2>
-  <div id="places"></div>
-  <label>简称（和消息里写的一样，大小写不分）</label>
-  <input id="pn" placeholder="PE01">
-  <div class="row">
-    <div><label>纬度</label><input id="plat" inputmode="decimal"></div>
-    <div><label>经度</label><input id="plng" inputmode="decimal"></div>
-  </div>
-  <button class="alt" id="add">保存地点</button>
-  <button class="alt" id="here">用我现在的位置存（先填上面简称）</button>
-  <label>或贴 Google Maps 网址（先填上面简称）</label>
-  <input id="plink" placeholder="https://www.google.com/maps/...">
-  <button class="alt" id="fromlink">从网址取坐标</button>
-  <div class="mu" id="pst"></div>
-  <p class="mu">没存过的地点，计算时会先自动查；查不到就用上面两个方法。也可以在 Maps 长按地点，复制顶部的两个数字。</p>
+  <h2>可选</h2>
+  <label>Grab 价格 RM（对比用）</label><input id="gp" inputmode="decimal">
 </section>
+</details>
 
 <script>
 const DEF_F={min:4,km:0.9,extra:0,curve:1.35,car:"SWL 7668\nPERODUA AXIA\nWHITE"};
@@ -119,29 +119,19 @@ function parseLL(s){
   const m=s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/)||s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/)||s.match(/[?&](?:q|ll|query)=(-?\d+\.\d+)(?:,|%2C)(-?\d+\.\d+)/)||s.match(/^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/);
   return m?[parseFloat(m[1]),parseFloat(m[2])]:null;
 }
-$("here").onclick=()=>{
-  const n=$("pn").value.trim();
-  if(!n){$("pst").textContent="先填简称";return}
-  if(!navigator.geolocation){$("pst").textContent="这个浏览器不支持定位";return}
-  $("pst").textContent="定位中…";
-  navigator.geolocation.getCurrentPosition(p=>{
-    places[n]=[+p.coords.latitude.toFixed(5),+p.coords.longitude.toFixed(5)];
-    save("rc2_places",places);renderPlaces();$("pn").value="";
-    $("pst").textContent="已存「"+n+"」："+places[n][0]+", "+places[n][1];
-  },()=>{$("pst").textContent="拿不到位置，请允许浏览器使用定位"},{enableHighAccuracy:true,timeout:15000});
-};
-$("fromlink").onclick=()=>{
-  const n=$("pn").value.trim();
-  if(!n){$("pst").textContent="先填简称";return}
-  const ll=parseLL($("plink").value);
-  if(!ll){$("pst").textContent="读不到坐标。短链接（maps.app.goo.gl）不行，请打开后复制浏览器里的完整网址";return}
-  places[n]=ll;save("rc2_places",places);renderPlaces();
-  $("pn").value=$("plink").value="";$("pst").textContent="已存「"+n+"」："+ll[0]+", "+ll[1];
+$("save").onclick=()=>{
+  const n=$("pn").value.trim(),link=$("plink").value.trim(),st=$("pst");
+  if(!n){st.textContent="先填地点名字";return}
+  const done=ll=>{places[n]=ll;save("rc2_places",places);renderPlaces();$("pn").value=$("plink").value="";st.textContent="已存「"+n+"」。回到上面再按一次「计算」"};
+  if(link){const ll=parseLL(link);if(!ll){st.textContent="读不到这个网址的坐标。短链接不行，请打开后复制浏览器里的完整网址；或者站在那里，把网址格清空再保存";return}done(ll);return}
+  if(!navigator.geolocation){st.textContent="这个浏览器不能定位，请贴网址";return}
+  st.textContent="定位中…";
+  navigator.geolocation.getCurrentPosition(p=>done([+p.coords.latitude.toFixed(5),+p.coords.longitude.toFixed(5)]),()=>{st.textContent="拿不到位置，请允许定位，或贴网址"},{enableHighAccuracy:true,timeout:15000});
 };
 
 function renderPlaces(){
   const box=$("places");box.innerHTML="";
-  if(!Object.keys(places).length){const p=document.createElement("div");p.className="mu";p.textContent="还没有地点，先在下面加。";box.append(p)}
+  if(!Object.keys(places).length){const p=document.createElement("div");p.className="mu";p.textContent="还没有存过的地点";box.append(p)}
   Object.keys(places).forEach(k=>{
     const d=document.createElement("div");d.className="pl";
     const s=document.createElement("span");s.textContent=k+"  ("+places[k][0]+", "+places[k][1]+")";
@@ -152,18 +142,17 @@ function renderPlaces(){
 }
 function renderF(){$("fmin").value=F.min;$("fkm").value=F.km;$("fex").value=F.extra;$("fcv").value=F.curve;$("car").value=F.car}
 
-$("add").onclick=()=>{
-  const n=$("pn").value.trim(),la=parseFloat($("plat").value),ln=parseFloat($("plng").value);
-  if(!n||isNaN(la)||isNaN(ln)){$("err").textContent="地点：名称和坐标都要填";return}
-  places[n]=[la,ln];save("rc2_places",places);renderPlaces();
-  $("pn").value=$("plat").value=$("plng").value="";$("err").textContent="";
-};
 $("savef").onclick=()=>{
   const g=id=>parseFloat($(id).value),n={min:g("fmin"),km:g("fkm"),extra:g("fex"),curve:g("fcv"),car:$("car").value.trim()};
   if([n.min,n.km,n.curve].some(x=>isNaN(x)||x<=0)||isNaN(n.extra)||n.extra<0){$("err").textContent="设置：最低价、每 km、弯曲系数要是正数，加价不能是负数";return}
   F=n;save("rc2_f",F);$("err").textContent="";
 };
 
+function mapLink2(from,to,a,b){
+  const o=a?a[0]+","+a[1]:encodeURIComponent(from+" UTM Skudai");
+  const d=b?b[0]+","+b[1]:encodeURIComponent(to+" UTM Skudai");
+  return "https://www.google.com/maps/dir/?api=1&travelmode=driving&origin="+o+"&destination="+d;
+}
 function mapLink(from,to,a,b){
   const o=a?a[0]+","+a[1]:encodeURIComponent(from+" UTM Skudai");
   const d=b?b[0]+","+b[1]:encodeURIComponent(to+" UTM Skudai");
@@ -182,7 +171,11 @@ $("go").onclick=async()=>{
     $("go").textContent="计算中…";
     if(!a){a=await autoPlace(from);if(a)notes.push(from)}
     if(!b){b=await autoPlace(to);if(b)notes.push(to)}
-    if(!a||!b){$("go").textContent="计算";$("err").textContent="找不到「"+(!a?from:to)+"」的坐标。到下面「地点」用现在位置或贴 Maps 网址存，或在上面手动填距离 km";return}
+    if(!a||!b){const miss=!a?from:to;$("go").textContent="计算";
+      $("trip").textContent=from+" → "+to;$("mine").textContent="RM?";
+      $("detail").textContent="找不到「"+miss+"」的位置。点下面第二个按钮看 Google 地图的距离，把 km 填进上面「距离」，再按计算。";
+      $("cmp").textContent="";$("note").textContent="";$("reply").value="";
+      $("map").href=mapLink(from,to,a,b);$("map2").href=mapLink2(from,to,a,b);$("out").hidden=false;return}
     const r=await roadKm(a,b);$("go").textContent="计算";
     if(r!==null){km=r;src="真实路线 (OSRM)"}else{km=hav(a,b)*F.curve;src="直线估算 ×"+F.curve+"（查不到真实路线）"}
   }
@@ -195,7 +188,7 @@ $("go").onclick=async()=>{
   const gp=parseFloat($("gp").value);
   $("cmp").textContent=isNaN(gp)?"":(final>=gp?"不比 Grab（RM"+gp+"）便宜，建议降价":"比 Grab 便宜 RM"+(gp-final));
   $("reply").value="RM: "+final+"\n"+F.car+"\nKindly confirm with a yes or no~";
-  $("map").href=mapLink(from,to,a,b);
+  $("map").href=mapLink(from,to,a,b);$("map2").href=mapLink2(from,to,a,b);
   $("out").hidden=false;
 };
 
