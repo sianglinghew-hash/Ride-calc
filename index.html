@@ -77,8 +77,12 @@ summary{font-weight:600;padding:12px 14px;background:var(--sf);border:1px solid 
   </div>
   <div class="row">
     <div><label>校外加价 RM</label><input id="fout" inputmode="decimal"></div>
-    <div><label>路程超过几 km 算校外</label><input id="foutkm" inputmode="decimal"></div>
+    <div><label>超过几 km 开始加价</label><input id="foutkm" inputmode="decimal"></div>
     <div><label>第2人起每人加 RM</label><input id="fex" inputmode="decimal"></div>
+  </div>
+  <div class="row">
+    <div><label>加到满额的路程 km</label><input id="ffull" inputmode="decimal"></div>
+    <div></div><div></div>
   </div>
   <label>车辆资料（会放在回复里）</label>
   <textarea id="car" style="min-height:80px"></textarea>
@@ -89,7 +93,7 @@ summary{font-weight:600;padding:12px 14px;background:var(--sf);border:1px solid 
 </details>
 
 <script>
-const DEF_F={min:4,base:2.8,km:0.5,extra:0,out:6,outKm:9.5,curve:1.35,car:"SWL 7668\nPERODUA AXIA\nWHITE"};
+const DEF_F={min:4,base:2.8,km:0.5,extra:0,out:6,outKm:9.5,outFull:14,curve:1.35,car:"SWL 7668\nPERODUA AXIA\nWHITE"};
 const $=id=>document.getElementById(id);
 function load(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
 function save(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
@@ -164,11 +168,12 @@ function renderPlaces(){
     d.append(s,b);box.append(d);
   });
 }
-function renderF(){$("fbase").value=F.base;$("fout").value=F.out;$("foutkm").value=F.outKm;$("fmin").value=F.min;$("fkm").value=F.km;$("fex").value=F.extra;$("fcv").value=F.curve;$("car").value=F.car}
+function renderF(){$("fbase").value=F.base;$("fout").value=F.out;$("foutkm").value=F.outKm;$("ffull").value=F.outFull;$("fmin").value=F.min;$("fkm").value=F.km;$("fex").value=F.extra;$("fcv").value=F.curve;$("car").value=F.car}
 
 $("savef").onclick=()=>{
-  const g=id=>parseFloat($(id).value),n={min:g("fmin"),base:g("fbase"),km:g("fkm"),extra:g("fex"),out:g("fout"),outKm:g("foutkm"),curve:g("fcv"),car:$("car").value.trim()};
-  if([n.min,n.km,n.curve,n.outKm].some(x=>isNaN(x)||x<=0)||[n.base,n.extra,n.out].some(x=>isNaN(x)||x<0)){$("err").textContent="设置：最低价、每 km、校外路程、弯曲系数要是正数，其他不能是负数";return}
+  const g=id=>parseFloat($(id).value),n={min:g("fmin"),base:g("fbase"),km:g("fkm"),extra:g("fex"),out:g("fout"),outKm:g("foutkm"),outFull:g("ffull"),curve:g("fcv"),car:$("car").value.trim()};
+  if([n.min,n.km,n.curve,n.outKm,n.outFull].some(x=>isNaN(x)||x<=0)||[n.base,n.extra,n.out].some(x=>isNaN(x)||x<0)){$("err").textContent="设置：最低价、每 km、校外路程、弯曲系数要是正数，其他不能是负数";return}
+  if(n.outFull<=n.outKm){$("err").textContent="设置：「加到满额的路程」要比「开始加价」大";return}
   F=n;save("rc4_f",F);$("err").textContent="";
 };
 
@@ -207,13 +212,14 @@ $("go").onclick=async()=>{
     const r=await roadKm(a,b);$("go").textContent="计算";
     if(r!==null){km=r;src="真实路线 (OSRM)"}else{km=hav(a,b)*F.curve;src="直线估算 ×"+F.curve+"（查不到真实路线）"}
   }
-  const outside=km>F.outKm||aliasOf(from)==="paradigm"||aliasOf(to)==="paradigm";
-  const price=Math.max(F.min,Math.round(F.base+km*F.km))+(outside?F.out:0)+Math.max(0,ppl-1)*F.extra;
+  const par=aliasOf(from)==="paradigm"||aliasOf(to)==="paradigm";
+  const sur=par?F.out:F.out*Math.min(1,Math.max(0,(km-F.outKm)/(F.outFull-F.outKm)));
+  const price=Math.max(F.min,Math.round(F.base+km*F.km+sur))+Math.max(0,ppl-1)*F.extra;
   const final=Math.round(price);
   $("trip").textContent=from+" → "+to;
   $("note").textContent=notes.length?"自动查到并存了："+notes.join("、")+"。请打开路线核对地点对不对，不对就到「地点」删除，改用现在位置存。":"";
   $("mine").textContent="RM"+final;
-  $("detail").textContent=km.toFixed(1)+" km · "+src+" · "+ppl+" 人"+(outside?" · 校外加价 RM"+F.out:"");
+  $("detail").textContent=km.toFixed(1)+" km · "+src+" · "+ppl+" 人"+(sur>0?" · 校外加价 RM"+sur.toFixed(1):"");
   $("reply").value="RM: "+final+"\n"+F.car+"\nKindly confirm with a yes or no~";
   $("map").href=mapLink(from,to,a,b);$("map2").href=mapLink2(from,to,a,b);
   $("out").hidden=false;
